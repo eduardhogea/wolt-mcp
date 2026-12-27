@@ -11,6 +11,8 @@
 // See docs/architecture.md for how the API layer works.
 import { discoverValueCandidates, optimizeValueCart } from "./lib/value-flow.js";
 import { searchDeals, nearbyOffers } from "./lib/deals.js";
+import { restaurantDeals, nearbyRestaurantOffers } from "./lib/restaurant-deals.js";
+import { foodInspiration } from "./lib/food-inspiration.js";
 import { priceFields } from "./lib/quantity.js";
 import { SHOPPING_TOOLS } from "./lib/shopping-policy.js";
 import { createRequire } from "node:module";
@@ -208,6 +210,20 @@ server.tool("search_deals", "Find real Wolt grocery discounts on named ingredien
 server.tool("nearby_grocery_offers", "List advertised grocery promotions near the saved location, with current delivery headline and store order minimum. Checkout is the only authoritative final total. Read-only.",
   {limit:z.number().int().min(1).max(15).default(12),lat:z.number().optional(),lon:z.number().optional()},
   async ({limit,lat,lon})=>{try{({lat,lon}=await needLocation(lat,lon));return text(await nearbyOffers({lat,lon,limit}));}catch(e){return errText(e.message);}}
+);
+
+// Public restaurant discount discovery, independent of order account access.
+server.tool("nearby_restaurant_offers", "Find current restaurant promotion headlines near the saved location. Conditional banners (selected articles, W+, minimum orders) are not exact item prices. Read-only; no account or cart required.",
+  {limit:z.number().int().min(1).max(20).default(15),include_delivery_only:z.boolean().default(false),lat:z.number().optional(),lon:z.number().optional()},
+  async ({limit,include_delivery_only,lat,lon})=>{try{({lat,lon}=await needLocation(lat,lon));return text(await nearbyRestaurantOffers({lat,lon,limit,includeDeliveryOnly:include_delivery_only}));}catch(e){return errText(e.message);}}
+);
+server.tool("restaurant_deals", "Find substantial exact-item restaurant discounts: current and published original menu price, mandatory extras, availability, venue minimum and delivery estimate. Distinguishes conditional promo banners and historical corroboration. No payment, basket or account actions. Rank by discount AND actual cost; checkout fees and offer eligibility still require verification.",
+  {queries:z.array(z.string().trim().min(1).max(100)).min(1).max(8).default(["burger","pizza","shaorma","crispy","coaste","paste","sushi","meniu"]),venue_slugs:z.array(z.string().regex(/^[a-z0-9-]+$/i).max(200)).max(8).default([]),min_discount_percent:z.number().min(0).max(100).default(20),limit:z.number().int().min(1).max(25).default(15),venue_limit:z.number().int().min(1).max(12).default(10),max_per_venue:z.number().int().min(1).max(6).default(3),include_membership_only:z.boolean().default(false),lat:z.number().optional(),lon:z.number().optional()},
+  async ({queries,venue_slugs,min_discount_percent,limit,venue_limit,max_per_venue,include_membership_only,lat,lon})=>{try{({lat,lon}=await needLocation(lat,lon));return text(await restaurantDeals({lat,lon,queries,venueSlugs:venue_slugs,minDiscountPercent:min_discount_percent,limit,venueLimit:venue_limit,maxPerVenue:max_per_venue,includeMembershipOnly:include_membership_only}));}catch(e){return errText(e.message);}}
+);
+server.tool("food_order_inspiration", "Only when the user asks for inspiration from prior Wolt orders: return bounded restaurant names/counts and dish names if present, with no payment, account, addresses, order identifiers or details. Read-only. History is inspiration, not proof of preference.",
+  {limit:z.number().int().min(1).max(30).default(30),skip:z.number().int().min(0).max(99).default(0)},
+  async ({limit,skip})=>{try{return text(await foodInspiration({limit,skip}));}catch(e){return errText(e.message);}}
 );
 
 // Read-only recipe optimization: discover candidates, review their meaning,
