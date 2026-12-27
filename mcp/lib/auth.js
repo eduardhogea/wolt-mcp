@@ -148,7 +148,7 @@ async function rotateToken(state) {
   const candidates = helper
     ? [state.refreshToken || state.rotatedRefreshToken].filter(Boolean)
     : [...new Set([state.rotatedRefreshToken, state.refreshToken].filter(Boolean))];
-  if (!candidates.length) throw new Error("no refresh token stored");
+  if (!candidates.length) throw new Error("No local refresh token stored; the browser owns renewal. Open Wolt if its session is stale.");
   let lastErr = null;
   for (const candidate of candidates) {
     try {
@@ -175,6 +175,23 @@ export async function importRefreshToken(raw) {
   if (!candidate) throw new Error("Missing session");
   const { access, refresh } = await postRefresh(candidate);
   saveState({ accessToken: access, refreshToken: refresh || candidate });
+  return describeTokens();
+}
+
+// Browser-owned mode: the official site owns refresh. Save only a verified
+// short-lived access credential. Never import or rotate its refresh cookie.
+export async function importBrowserAccessToken(raw,{lat,lon}={}) {
+  if(!helper||!secure)throw new Error("Local Keychain import required");
+  if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw new Error("Saved delivery location required");
+  const access=unwrapToken(raw);
+  if(access.length<20||access.length>16000||/\s/.test(access))throw new Error("Invalid browser access credential");
+  const expiry=jwtExpiryMs(access);if(expiry!==null&&expiry<=Date.now())throw new Error("Browser access expired");
+  // Only the already-allowed read-only basket endpoint, discard its body.
+  const url=`https://consumer-api.wolt.com/order-xp/web/v1/pages/baskets?lat=${lat}&lon=${lon}`;
+  const r=await fetch(url,{method:"GET",redirect:"error",signal:AbortSignal.timeout(15000),headers:woltHeaders({token:access})});
+  try{await r.body?.cancel()}catch{}
+  if(!r.ok)throw new Error(`Browser session rejected: HTTP ${r.status}`);
+  saveState({accessToken:access});
   return describeTokens();
 }
 
@@ -227,6 +244,7 @@ export function describeTokens() {
     accessTokenMinutesLeft: exp ? Math.round((exp - Date.now()) / 60000) : null,
     refreshTokenStored: !!(state.refreshToken || state.rotatedRefreshToken),
     autoRefresh: !!(state.refreshToken || state.rotatedRefreshToken),
-    storage: helper ? "macOS Keychain" : secure ? "not configured" : "local file"
+    storage: helper ? "macOS Keychain" : secure ? "not configured" : "local file",
+    connectionMode: state.refreshToken||state.rotatedRefreshToken ? "local-refresh" : state.accessToken ? "browser-access" : "disconnected"
   };
 }

@@ -953,7 +953,7 @@ server.tool(
       }
     } catch (e) {
       loginNeeded = true;
-      loginDetail = /HTTP (401|403)|no refresh token|session expired|not connected/i.test(e.message)
+      loginDetail = /HTTP (401|403)|no (?:local )?refresh token|session expired|not connected/i.test(e.message)
         ? "Session rejected or missing; owner reconnection required."
         : "Could not verify session; check network/service and retry before reconnecting.";
       verification = "unverified";

@@ -1,11 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Wolt Keychain Connect",
-  "version": "1.0",
-  "description": "One-time, local transfer of the Wolt session to macOS Keychain.",
+  "version": "2.0",
+  "description": "Owner-authorized Wolt-only browser access sync to local macOS Keychain. No refresh cookies, cards or other sites.",
   "permissions": [
     "cookies",
-    "nativeMessaging"
+    "nativeMessaging",
+    "alarms",
+    "storage"
   ],
   "optional_host_permissions": [
     "https://wolt.com/*",
@@ -17,5 +19,8 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'"
+  },
+  "background": {
+    "service_worker": "background.js"
   }
 }

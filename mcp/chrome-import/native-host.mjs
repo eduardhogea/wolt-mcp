@@ -3,7 +3,8 @@
 // The Chrome host manifest and origin check restrict callers. No token, account
 // data, response body or payment info is returned or printed.
 import { readSync, writeSync } from "node:fs";
-import { importRefreshToken, refreshAccessToken, describeTokens } from "../lib/auth.js";
+import { importBrowserAccessToken } from "../lib/auth.js";
+import { getLocation } from "../lib/config.js";
 const MAX = 32768;
 function readExact(n) {
   const b = Buffer.alloc(n);
@@ -26,15 +27,10 @@ async function run(){
   const n=readExact(4).readUInt32LE();
   if(n<2||n>MAX) return false;
   const body=JSON.parse(readExact(n).toString("utf8"));
-  if(!body || Object.keys(body).length!==1 || typeof body.session!=="string" ||
-    body.session.length<20||body.session.length>16000) return false;
-  // Existing sessions are not blindly accepted: a stored token may be revoked.
-  // If Wolt confirms it is active, preserve the current locally owned chain.
-  if (describeTokens().refreshTokenStored) {
-    try { await refreshAccessToken(); return true; }
-    catch (e) { if (e.status !== 401 && e.status !== 403) return false; }
-  }
-  try { return (await importRefreshToken(body.session)).refreshTokenStored; }
+  if(!body||Object.keys(body).length!==1||typeof body.access!=="string"||body.access.length<20||body.access.length>16000)return false;
+  // This host accepts access credentials only, never refresh cookies. Failed
+  // checks cannot replace the existing Keychain entry. No response payload is logged.
+  try { const loc=getLocation(); if(!loc)return false; return (await importBrowserAccessToken(body.access,{lat:loc.lat,lon:loc.lon})).accessTokenStored; }
   catch { return false; }
 }
 let ok=false;
