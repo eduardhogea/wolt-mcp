@@ -1,5 +1,5 @@
 "use strict";
-const origins=["https://wolt.com/*","https://authentication.wolt.com/*"];
+const origins=["https://wolt.com/*","https://consumer-api.wolt.com/*"];
 const status=document.getElementById("status");
 const show=async()=>{const cfg=await chrome.storage.local.get(["enabled","syncStatus","keepTab"]);status.textContent=cfg.syncStatus||"Sincronizare neactivată.";if(typeof cfg.keepTab==="boolean")document.getElementById("keepTab").checked=cfg.keepTab;};
 async function run(button,fn){button.disabled=true;try{await fn();await show();}catch{status.textContent="Conexiunea nu a fost confirmată. Nu au fost afișate date sensibile.";}finally{button.disabled=false;}}
