@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {makeChoice,reviewChoice,makeMixedChoices,optimizeChoices} from '../mcp/lib/value-optimizer.js';
 import {evidence,recordObservations} from '../mcp/lib/price-history.js';
 import {packageSize} from '../mcp/lib/quantity.js';
+import {stockUpProposal} from '../mcp/lib/stockup.js';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
 const id=n=>n.toString(16).padStart(24,'0');
@@ -46,6 +47,15 @@ r=optimizeChoices([[c(1,'a',100)],[c(2,'b',100)]],[store('a',150,0),store('b',15
 r=optimizeChoices([[c(1,'a',100),c(2,'b',80)]],[store('a',0,0),store('b',0,null)]);assert.equal(r.rankingBasis,'item_subtotal_only');assert.equal(r.plans[0].estimatedTotalMinor,null);
 assert.throws(()=>optimizeChoices([[c(1,'a',100)],[c(1,'a',100)]],[store('a',0,0)]),/consolidate/);
 assert.equal(optimizeChoices([[]],[store('a',0,0)]).status,'missing_candidates');
+// Stock-up is a separate choice, never the default. Lower unit prices can
+// justify more up-front spend only for eligible products within budget.
+const flourLine='1 kg faina', options=[makeChoice(flourLine,item(21,'a',500,null,{name:'Faina 1 kg',unitInfo:'1 kg'})),makeChoice(flourLine,item(22,'a',800,1200,{name:'Faina 2 kg',unitInfo:'2 kg'}))];
+const strict=optimizeChoices([options],[store('a',0,50)]).plans[0];assert.equal(strict.subtotalMinor,500);
+const stock=stockUpProposal(strict,[{line:flourLine,stock_up_eligible:true}],[options],{maxExtraSpendMinor:300});
+assert.equal(stock.status,'ok');assert.equal(stock.additionalSpendMinor,300);assert.equal(stock.upgrades[0].extraQuantity,1000);assert.equal(stock.upgrades[0].unitSavingPercent,20);assert.equal(stock.requiresUserChoice,true);assert.equal(stock.stockUpEstimatedTotalMinor,850);
+assert.equal(stockUpProposal(strict,[{line:flourLine,stock_up_eligible:false}],[options]).status,'no_qualifying_upgrade');
+assert.equal(stockUpProposal(strict,[{line:flourLine,stock_up_eligible:true}],[options],{maxExtraSpendMinor:299}).status,'no_upgrade_within_budget');
+assert.equal(stockUpProposal(strict,[{line:flourLine,stock_up_eligible:true}],[options],{minUnitSavingPercent:25}).status,'no_qualifying_upgrade');
 // Deterministic generated test cases: compare against brute force, not another
 // implementation of the same dynamic programming recurrence.
 let seed=433;function rand(n){seed=(seed*1664525+1013904223)>>>0;return seed%n;}

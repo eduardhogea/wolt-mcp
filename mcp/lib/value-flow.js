@@ -8,6 +8,7 @@ import { woltFetch } from './http.js';
 import { groceryOffers } from './deals.js';
 import { recordObservations,evidence } from './price-history.js';
 import { makeChoice,reviewChoice,makeMixedChoices,optimizeChoices } from './value-optimizer.js';
+import {stockUpProposal} from './stockup.js';
 const key=(slug,id)=>`${slug}:${id}`;
 const validSlug=/^[a-z0-9-]+$/i;
 const validId=/^[a-f0-9]{24}$/i;
@@ -51,7 +52,7 @@ export async function discoverValueCandidates({ingredients,venues,loc}){
   return {currency:stores[0].currency,stores,ingredients:ingredients.map((line,index)=>({line,venues:rows.filter(r=>r.index===index).map(r=>({venueSlug:r.venueSlug,error:r.error,candidates:r.options.map(x=>reviewChoice(line,x.candidate,observations.get(key(r.venueSlug,x.candidate.itemId)))).filter(Boolean)}))})),
     note:'Every candidate requires semantic review. Pass only equivalent, approved candidate ids to optimize_value_cart. Weighted, unknown quantity/price, required options and unknown deposits are excluded. Catalog discounts are seller-advertised until enough prior daily prices support them.'};
 }
-export async function optimizeValueCart({ingredients,venues,loc,maxStores=2}){
+export async function optimizeValueCart({ingredients,venues,loc,maxStores=2,stockUpPolicy={}}){
   const stores=await storesFor(venues,loc);
   const requested=new Map(stores.map(s=>[s.slug,new Set()]));
   for(const row of ingredients)for(const c of row.candidates){if(!requested.has(c.venue_slug)||!validId.test(c.item_id))throw new Error('Candidate must identify an exact item within a requested venue');requested.get(c.venue_slug).add(c.item_id)}
@@ -70,9 +71,10 @@ export async function optimizeValueCart({ingredients,venues,loc,maxStores=2}){
     }return [...options,...makeMixedChoices(row.line,mixedCandidates,observations)];
   });
   const result=optimizeChoices(choices,stores,{maxStores});
-  return {...result,currency:stores[0].currency,stores,excluded,catalogErrors:data.filter(d=>d.error).map(d=>({venueSlug:d.slug,error:d.error})),
+  const stockUp=stockUpProposal(result.plans?.[0],ingredients,choices,stockUpPolicy);
+  return {...result,strictPlan:result.plans?.[0]??null,stockUpPlan:stockUp,currency:stores[0].currency,stores,excluded,catalogErrors:data.filter(d=>d.error).map(d=>({venueSlug:d.slug,error:d.error})),
     // A failed catalog makes the candidate set incomplete even if DP finished.
     optimalWithinReviewedCandidates:result.optimalWithinReviewedCandidates===true&&!data.some(d=>d.error),
     missingIngredients:result.missingIndices?.map(i=>ingredients[i].line)??[],
-    notes:['Read-only. No basket was modified. Current prices are revalidated by exact SKU. Verify semantic matches before cart write.','Fee estimates are supplied by the caller; actual delivery, bag, service and promotions are finalized by checkout. Delivery availability from feed is informational; verify store eligibility.','Advertised savings compare the same SKU against its published original price. Observed savings require at least three prior daily prices spanning seven days. No unnecessary extras are bought to reach a minimum.','Up to two reviewed SKUs per ingredient within the same venue may combine to cover the required quantity. Uncertain weighted checkout totals are excluded.']};
+    notes:['Read-only. No basket was modified. Current prices are revalidated by exact SKU. Verify semantic matches before cart write.','Fee estimates are supplied by the caller; actual delivery, bag, service and promotions are finalized by checkout. Delivery availability from feed is informational; verify store eligibility.','Advertised savings compare the same SKU against its published original price. Observed savings require at least three prior daily prices spanning seven days. No unnecessary extras are bought to reach a minimum.','Up to two reviewed SKUs per ingredient within the same venue may combine to cover the required quantity. Uncertain weighted checkout totals are excluded. Show the strict and optional stock-up choices before updating any basket; never automatically choose the stock-up variant.']};
 }
