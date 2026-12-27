@@ -927,11 +927,26 @@ server.tool(
     // Actually exercise the token chain instead of reporting what's on disk —
     // a stored refresh token can be stale, and finding that out here beats
     // finding out after the cart is planned.
-    let loginNeeded = false, loginDetail = null;
-    try { await getAccessToken(); } catch (e) { loginNeeded = true; loginDetail = e.message; }
+    let loginNeeded = false, loginDetail = null, verification = "unverified";
     const loc = getLocation();
+    try {
+      await getAccessToken();
+      verification = "token-only";
+      if (loc && typeof loc.lat === "number" && typeof loc.lon === "number") {
+        // Read a restricted basket endpoint and discard the payload. This checks
+        // that Wolt actually accepts the credential without exposing account data.
+        await getBasketsPage(loc.lat, loc.lon);
+        verification = "live-basket";
+      }
+    } catch (e) {
+      loginNeeded = true;
+      loginDetail = /HTTP (401|403)|no refresh token|session expired|not connected/i.test(e.message)
+        ? "Session rejected or missing; owner reconnection required."
+        : "Could not verify session; check network/service and retry before reconnecting.";
+      verification = "unverified";
+    }
     return text({
-      loginNeeded,
+      loginNeeded, verification,
       ...(loginDetail ? { loginDetail } : {}),
       ...describeTokens(),
       location: loc || { label: "not set (estimated from IP on first search)", hint: "use_saved_address sets it from the user's saved Wolt addresses; set_location takes a spoken address" },

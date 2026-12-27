@@ -17,7 +17,7 @@ const answer = await rl.question("Open a temporary Wolt sign-in window and store
 rl.close();
 if (answer.trim().toLowerCase() !== "yes") process.exit(0);
 process.env.WOLT_KEYCHAIN_REQUIRED = "1";
-const { setTokens, refreshAccessToken, describeTokens, snapshotTokens, restoreTokens } = await import("./lib/auth.js");
+const { importRefreshToken } = await import("./lib/auth.js");
 const profile = mkdtempSync(join(tmpdir(), "wolt-local-login-"));
 chmodSync(profile, 0o700);
 const bin = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -80,14 +80,10 @@ try {
       }
       const c = cookies.find(k=>k.name==="__wrtoken" && ["wolt.com",".wolt.com","authentication.wolt.com",".authentication.wolt.com"].includes(k.domain));
       if (c?.value) {
-        const previous = snapshotTokens();
         try {
-          setTokens({refreshToken:c.value});
-          await refreshAccessToken();
-          saved = describeTokens().refreshTokenStored;
+          saved = (await importRefreshToken(c.value)).refreshTokenStored;
           if (!saved) throw new Error("Session not saved");
         } catch {
-          restoreTokens(previous);
           throw new Error("Wolt session could not be validated. No credentials were printed.");
         }
         break;

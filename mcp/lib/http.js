@@ -79,7 +79,7 @@ export async function woltFetch(url, { method = "GET", body = null, lang = "en",
   let res = await doFetch(token);
 
   if (auth && res.status === 401 && retryMutation) {
-    token = await refreshAccessToken(); // throws with paste guidance if the chain is dead
+    token = await refreshAccessToken(token); // reuse a refresh from concurrent requests
     res = await doFetch(token);
   }
 

@@ -4,17 +4,11 @@
 // access token and a refresh token. POST authentication.wolt.com/v1/wauth2/
 // access_token with grant_type=refresh_token returns a fresh pair.
 //
-// Refresh-token strategy (learned the hard way): the
-// refresh token ROTATES on every use, but the user's BROWSER shares the same
-// chain via its __wrtoken cookie and keeps rotating its own copy. Persisting
-// our rotated token forks the chain from the browser's and produces an hourly
-// "session expired" loop. So the pasted "bootstrap" refresh token is pinned on
-// disk, and rotated tokens are held in memory only (preferred while this
-// process lives, falling back to the bootstrap token if they go stale).
-// Tokens live in ~/.wolt-mcp/tokens.json (0600).
-//
-// Sources of truth, in order: the state file, then WOLT_BEARER_TOKEN /
-// WOLT_REFRESH_TOKEN env (seed on first run, e.g. from the .mcpb settings form).
+// Keychain mode owns one local refresh-token chain: persist only the latest
+// token, never retry a consumed bootstrap token, and coalesce concurrent refresh.
+// A browser sharing this chain can invalidate it; use an owner-controlled login
+// and close that browser tab after import. No session can outlive server revocation.
+// The legacy non-Keychain mode retains its existing bootstrap fallback.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
@@ -135,16 +129,31 @@ async function postRefresh(refreshToken) {
   return { access, refresh: json.refresh_token || json.refreshToken || null };
 }
 
-export async function refreshAccessToken() {
+let refreshInFlight = null;
+
+// A 401 from an older request must not rotate a token that another request
+// has already refreshed. All concurrent calls share the in-flight refresh.
+export async function refreshAccessToken(rejectedAccessToken = null) {
+  if (refreshInFlight) return refreshInFlight;
   const state = currentState();
-  // Latest rotation first (freshest for our chain), pinned bootstrap second.
-  const candidates = [...new Set([state.rotatedRefreshToken, state.refreshToken].filter(Boolean))];
+  if (rejectedAccessToken && state.accessToken && state.accessToken !== rejectedAccessToken) {
+    return state.accessToken;
+  }
+  refreshInFlight = rotateToken(state);
+  try { return await refreshInFlight; }
+  finally { refreshInFlight = null; }
+}
+
+async function rotateToken(state) {
+  const candidates = helper
+    ? [state.refreshToken || state.rotatedRefreshToken].filter(Boolean)
+    : [...new Set([state.rotatedRefreshToken, state.refreshToken].filter(Boolean))];
   if (!candidates.length) throw new Error("no refresh token stored");
   let lastErr = null;
   for (const candidate of candidates) {
     try {
       const { access, refresh } = await postRefresh(candidate);
-      if (refresh && helper) { state.refreshToken = refresh; delete state.rotatedRefreshToken; }
+      if (helper) { state.refreshToken = refresh || candidate; delete state.rotatedRefreshToken; }
       else if (refresh) state.rotatedRefreshToken = refresh; // separate slot — bootstrap stays pinned
       state.accessToken = access;
       saveState(state);
@@ -154,6 +163,19 @@ export async function refreshAccessToken() {
   const err = new Error(`token refresh failed: ${lastErr.message} — reconnect through the local owner sign-in flow`);
   if (lastErr.status) err.status = lastErr.status;
   throw err;
+}
+
+// Only an explicitly authorized local owner import may use this function.
+// A failed refresh never replaces the existing Keychain entry. In particular,
+// do not persist a newly imported cookie before Wolt confirms that it is valid.
+export async function importRefreshToken(raw) {
+  if (!helper || !secure) throw new Error("Local Keychain import required");
+  if (refreshInFlight) await refreshInFlight;
+  const candidate = unwrapToken(raw);
+  if (!candidate) throw new Error("Missing session");
+  const { access, refresh } = await postRefresh(candidate);
+  saveState({ accessToken: access, refreshToken: refresh || candidate });
+  return describeTokens();
 }
 
 // Valid access token, refreshing if needed. Throws with guidance if impossible.

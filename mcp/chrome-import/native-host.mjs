@@ -3,7 +3,7 @@
 // The Chrome host manifest and origin check restrict callers. No token, account
 // data, response body or payment info is returned or printed.
 import { readSync, writeSync } from "node:fs";
-import { setTokens, refreshAccessToken, describeTokens, snapshotTokens, restoreTokens } from "../lib/auth.js";
+import { importRefreshToken, refreshAccessToken, describeTokens } from "../lib/auth.js";
 const MAX = 32768;
 function readExact(n) {
   const b = Buffer.alloc(n);
@@ -28,16 +28,14 @@ async function run(){
   const body=JSON.parse(readExact(n).toString("utf8"));
   if(!body || Object.keys(body).length!==1 || typeof body.session!=="string" ||
     body.session.length<20||body.session.length>16000) return false;
-  if(describeTokens().refreshTokenStored) return true; // do not overwrite existing session
-  const previous=snapshotTokens();
-  try {
-    setTokens({refreshToken:body.session});
-    await refreshAccessToken();
-    return describeTokens().refreshTokenStored;
-  }catch{
-    restoreTokens(previous);
-    return false;
+  // Existing sessions are not blindly accepted: a stored token may be revoked.
+  // If Wolt confirms it is active, preserve the current locally owned chain.
+  if (describeTokens().refreshTokenStored) {
+    try { await refreshAccessToken(); return true; }
+    catch (e) { if (e.status !== 401 && e.status !== 403) return false; }
   }
+  try { return (await importRefreshToken(body.session)).refreshTokenStored; }
+  catch { return false; }
 }
 let ok=false;
 try { ok=await run(); } catch {}
