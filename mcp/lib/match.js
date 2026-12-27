@@ -127,7 +127,8 @@ export function matchesFoodFamily(q,name) {
     [/^mozzarella$/, /\b(?:vegetal[a]?|aroma|sos|pizza|biscuiti|pasta de)\b/],
     [/^oua?$/, /\b(?:maioneza|paste|pasta|taitei|fidea|spaghete|macaroane|tagliatelle|lasagna|tortellini|piscoturi|cozonac|aluat|clatite|salata|biscuiti|ciocolata|prajitura|praf|vegan|prepelita|rata|gasca|strut)\b/],
     [/^faina$/, /\b(?:porumb|orez|migdale|cocos|naut|hrisca|secara|in|soia|cartofi|fara gluten)\b/],
-    [/^piept(?: de)? pui(?: dezosat)?$/, /\\b(?:sunca|salam|parizer|mezel|mezeluri|muschi afumat|afumat|snitel|nuggets|pane|gatit|fiert)\\b/],\n    [/^parmezan$/, /\b(?:aroma|sos|chipsuri|pesto|vegetal[a]?|pudra)\b/]
+    [/^piept(?: de)? pui(?: dezosat)?$/, /\b(?:sunca|salam|parizer|mezel|mezeluri|muschi afumat|afumat|snitel|nuggets|pane|gatit|fiert)\b/],
+    [/^parmezan$/, /\b(?:aroma|sos|chipsuri|pesto|vegetal[a]?|pudra)\b/]
   ];
   return !excluded.some(([a,b])=>a.test(x)&&b.test(n));
 }
