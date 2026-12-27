@@ -9,6 +9,7 @@
 // Auth: search needs none. Account and basket calls need a token — connect once
 // via login_via_chrome (or set_wolt_token); it auto-renews after that.
 // See docs/architecture.md for how the API layer works.
+import { discoverValueCandidates, optimizeValueCart } from "./lib/value-flow.js";
 import { searchDeals, nearbyOffers } from "./lib/deals.js";
 import { priceFields } from "./lib/quantity.js";
 import { SHOPPING_TOOLS } from "./lib/shopping-policy.js";
@@ -207,6 +208,18 @@ server.tool("search_deals", "Find real Wolt grocery discounts on named ingredien
 server.tool("nearby_grocery_offers", "List advertised grocery promotions near the saved location, with current delivery headline and store order minimum. Checkout is the only authoritative final total. Read-only.",
   {limit:z.number().int().min(1).max(15).default(12),lat:z.number().optional(),lon:z.number().optional()},
   async ({limit,lat,lon})=>{try{({lat,lon}=await needLocation(lat,lon));return text(await nearbyOffers({lat,lon,limit}));}catch(e){return errText(e.message);}}
+);
+
+// Read-only recipe optimization: discover candidates, review their meaning,
+// then revalidate approved SKU IDs and solve complete baskets without writes.
+const valueVenueSchema=z.object({slug:z.string().regex(/^[a-z0-9-]+$/i).max(200),fee_estimate_minor:z.number().int().min(0).max(100000).optional().describe("Known/estimated total extra fees for this venue (delivery, bag, service). Omit when unknown; quote fees as estimates only.")});
+server.tool("value_candidates", "Find pack-compatible current candidates, advertised discounts and accumulated public price observations for ingredients across grocery venues. This is a review step, not an automatic match or cart write. Use exact quantities in g/ml/buc; use '1 pachet' only if a single selling pack is intentional. Review item type/quality and pass only equivalent IDs to optimize_value_cart.",
+  {ingredients:z.array(z.string().trim().min(1).max(150)).min(1).max(20),venues:z.array(valueVenueSchema).min(1).max(5)},
+  async ({ingredients,venues})=>{try{return text(await discoverValueCandidates({ingredients,venues,loc:await needLocation()}));}catch(e){return errText(e.message);}}
+);
+server.tool("optimize_value_cart", "Optimize complete recipe baskets across one or two venues from semantically reviewed exact candidate IDs. Re-fetches each SKU's current price, size, minimum/stock and merchant original price; compares whole pack cost, not discount percentage. Minimizes checkout-estimated total when all fee estimates supplied, otherwise item subtotal only; uses independently observed price history for tie breaks. Never writes a basket. Verify checkout totals after an authorized cart write. Do not select candidates that merely share words with the ingredient.",
+  {ingredients:z.array(z.object({line:z.string().trim().min(1).max(150),candidates:z.array(z.object({venue_slug:z.string().regex(/^[a-z0-9-]+$/i).max(200),item_id:z.string().regex(/^[a-f0-9]{24}$/i)})).min(1).max(15)})).min(1).max(20),venues:z.array(valueVenueSchema).min(1).max(5),max_stores:z.number().int().min(1).max(2).default(2)},
+  async ({ingredients,venues,max_stores})=>{try{return text(await optimizeValueCart({ingredients,venues,loc:await needLocation(),maxStores:max_stores}));}catch(e){return errText(e.message);}}
 );
 
 // --- search_restaurant_dishes: restaurant food, separate from groceries ---
@@ -803,7 +816,7 @@ server.tool(
       });
       const { raw, ...summary } = preview; // keep the tool result compact
       return text(process.env.WOLT_SHOPPING_ONLY === "1"
-        ? { payableAmount: summary.payableAmount, currency: summary.currency, rows: summary.rows, warnings: summary.warnings }
+        ? { payableAmount: summary.payableAmount, currency: summary.currency, rows: summary.rows, warnings: summary.warnings, ...(summary.weightedPricingUnverified?{weightedPricingUnverified:true}:{}) }
         : summary);
     } catch (e) {
       return errText(e.message);

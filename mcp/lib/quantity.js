@@ -29,7 +29,16 @@ export function packageSize(c) {
     if (unit && (unit!=="piece"||c.unitSizeValue>1)) return {amount:c.unitSizeValue,unit,source:"Wolt structured size"};
   }
   const p = packText(c.unitInfo || c.unitSizeText);
-  return p && p.amount>0 ? {...p,source:"Wolt package label"} : null;
+  if (p && p.amount>0) return {...p,source:"Wolt package label"};
+  // Some catalogs omit structured sizes. Only accept an explicit trailing
+  // metric sales-pack label, including an unambiguous multipack expression.
+  const tail=String(c.name||"").trim().match(/(?:^|\s)((?:\d+\s*[x×]\s*)?\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l))$/i);
+  const named=tail&&packText(tail[1]);
+  return named?{...named,source:"explicit Wolt product-name pack size"}:null;
+}
+export function quantityTarget(raw){
+  const spec=parseIngredientLine(raw);
+  return number(spec.quantity)&&spec.unit?metric(spec.quantity,spec.unit):null;
 }
 export function quantityEstimate(raw,c) {
   const spec = parseIngredientLine(raw);

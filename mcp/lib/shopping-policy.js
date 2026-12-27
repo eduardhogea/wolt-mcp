@@ -1,6 +1,6 @@
 export const SHOPPING_TOOLS = new Set([
   "search_products", "search_deals", "nearby_grocery_offers", "search_venues", "get_venue", "get_venue_menu",
-  "get_venue_categories", "find_item", "plan_cart", "wolt_status",
+  "get_venue_categories", "find_item", "plan_cart", "wolt_status", "value_candidates", "optimize_value_cart",
   "use_saved_address", "set_location", "get_baskets", "add_to_cart",
   "checkout_preview", "update_cart_item"
 ]);

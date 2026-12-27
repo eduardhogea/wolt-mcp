@@ -85,6 +85,8 @@ export async function checkoutPreview({ venueId, venueSlug = null, lat, lon, cou
   }
 
   const menuItems = [];
+  const weightedPricingUnverified = (basket.items || []).some(line=>!!line.weighted_item_info);
+  if(weightedPricingUnverified)warnings.push("Weighted item checkout price is not verified for the requested grams. Check actual total in Wolt before ordering.");
   for (const line of basket.items || []) {
     const count = line.count > 0 ? line.count : 1;
     const price = line.price || 0;
@@ -141,7 +143,8 @@ export async function checkoutPreview({ venueId, venueSlug = null, lat, lon, cou
   if (!r.ok) throw new Error(`checkout preview failed: HTTP ${r.status}`);
   const j = r.json || {};
   return {
-    payableAmount: j.payable_amount ?? null,
+    payableAmount: weightedPricingUnverified ? null : (j.payable_amount ?? null),
+    ...(weightedPricingUnverified ? { weightedPricingUnverified: true } : {}),
     currency,
     rows: (j.checkout_rows || []).map((row) => {
       // observed live: row.amount is { amount, formatted_amount, reason }

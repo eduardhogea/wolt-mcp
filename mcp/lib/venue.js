@@ -189,6 +189,17 @@ function normalizeMenuItem(it) {
   };
 }
 
+// Re-fetch approved IDs in bounded batches; never trust model-supplied prices.
+export async function getCatalogItemsById(slug,itemIds) {
+  const result=[];
+  for(let i=0;i<itemIds.length;i+=40){
+    const r=await woltFetch(`${ASSORTMENT_BASE}${slug}/assortment/items`,{method:"POST",body:{item_ids:itemIds.slice(i,i+40)},auth:false});
+    if(!r.ok||!Array.isArray(r.json?.items))throw new Error(`Catalog validation failed: HTTP ${r.status}`);
+    result.push(...r.json.items.filter(it=>!it.disabled_info&&it.purchasable_balance!==0).map(normalizeMenuItem));
+  }
+  return result;
+}
+
 // How each item in a batch is sold, keyed by item id: { gramsPerStep: N } for
 // weighted items, { gramsPerStep: null } for count items. An id ABSENT from
 // the map is unknown (item not returned by the catalog — maybe delisted), and
