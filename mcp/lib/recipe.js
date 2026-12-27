@@ -63,6 +63,8 @@ const UNITS = new Set([
   "lb", "lbs", "pound", "pounds", "clove", "cloves",
   "can", "cans", "tin", "tins", "jar", "jars", "package", "packages", "packet", "pack",
   "pinch", "slice", "slices", "bunch", "sprig", "sprigs", "handful",
+  // Romanian
+  "gram","grame","kilogram","kilograme","litru","litri","lingură","linguri","lingurita","linguriță","lingurite","lingurițe","cană","căni","bucată","bucăți","buc","pachet","pachete","conservă","conserve","căţel","cățel","căței","felie","felii",
   // German
   "el", "tl", "prise", "packung", "dose", "scheibe", "scheiben",
   "zehe", "zehen", "stück", "bund", "tasse", "tassen",

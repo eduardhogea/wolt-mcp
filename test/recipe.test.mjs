@@ -35,6 +35,9 @@ assert.equal(plain.quantity, null); assert.equal(plain.name, "olive oil");
 // Units across Wolt's markets: the unit must be stripped off the query, or the
 // in-venue search runs on "grams tomatoes" and matches junk.
 const cases = [
+  ["500 grame de făină", 500, "grame", "făină"],
+  ["2 linguri de ulei", 2, "linguri", "ulei"],
+  ["1,5 litri de lapte", 1.5, "litri", "lapte"],
   ["500 g jauhelihaa", 500, "g", "jauhelihaa"],              // Finnish
   ["2 rkl oliiviöljyä", 2, "rkl", "oliiviöljyä"],            // Finnish abbreviation
   ["2 msk olivolja", 2, "msk", "olivolja"],                  // Swedish

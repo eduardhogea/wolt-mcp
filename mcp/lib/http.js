@@ -58,7 +58,7 @@ function retryAfterMs(res) {
 // Returns { ok, status, json, text }. Throws only on missing-token (with the
 // user-facing setup guidance from auth.js) or network-level failure.
 // retry429Ms is injectable so tests don't sleep through real backoffs.
-export async function woltFetch(url, { method = "GET", body = null, lang = "en", auth = true, fetchImpl = null, retry429Ms = RETRY_429_MS } = {}) {
+export async function woltFetch(url, { method = "GET", body = null, lang = "en", auth = true, fetchImpl = null, retry429Ms = RETRY_429_MS, retryMutation = true } = {}) {
   const impl = fetchImpl || injectedFetch || fetch;
   const doFetch = async (token) => {
     await acquire();
@@ -74,7 +74,7 @@ export async function woltFetch(url, { method = "GET", body = null, lang = "en",
   let token = auth ? await getAccessToken() : null;
   let res = await doFetch(token);
 
-  if (auth && res.status === 401) {
+  if (auth && res.status === 401 && retryMutation) {
     token = await refreshAccessToken(); // throws with paste guidance if the chain is dead
     res = await doFetch(token);
   }
@@ -83,7 +83,7 @@ export async function woltFetch(url, { method = "GET", body = null, lang = "en",
   // the default ladder. Past that, the honest failure beats silent waiting.
   let honoredRetryAfter = false;
   let attempt429 = 0;
-  while (res.status === 429 || res.status >= 500) {
+  while (retryMutation && (res.status === 429 || res.status >= 500)) {
     const ra = retryAfterMs(res);
     let wait = null;
     if (ra != null && !honoredRetryAfter) { wait = ra; honoredRetryAfter = true; }

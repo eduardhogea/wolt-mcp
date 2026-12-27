@@ -57,4 +57,7 @@ r = await woltFetch("https://x.test/f", {
 });
 if (!r.ok || r.json?.v !== 4 || sawAuthHeader !== undefined) fail("auth-false path");
 
+// Cart writes must not retry even when upstream sends Retry-After.
+r = await woltFetch("https://x.test/write", { method:"POST", body:{}, retryMutation:false, fetchImpl:stub([mkRes(503,"unknown",{"retry-after":"0"}),mkRes(200)]) });
+if (r.ok || calls !== 1) fail("mutation must never automatically retry");
 console.log("http.test.mjs: all assertions passed");

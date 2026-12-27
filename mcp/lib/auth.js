@@ -52,8 +52,8 @@ function loadState() {
 }
 
 function saveState(state) {
-  mkdirSync(STATE_DIR, { recursive: true });
-  writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
+  mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+  writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { mode: 0o600 });
   try { chmodSync(STATE_FILE, 0o600); } catch (e) {}
 }
 

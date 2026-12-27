@@ -337,7 +337,7 @@ server.tool(
       id: z.string(),
       name: z.string(),
       price: z.number().describe("price in minor units"),
-      count: z.number().int().default(1),
+      count: z.number().int().positive().max(100).default(1),
       weighted: z.boolean().default(false),
       grams: z.number().nullable().default(null).describe("grams to buy for by-weight items"),
       options: z.array(z.object({
@@ -383,37 +383,36 @@ server.tool(
       );
       // POST /baskets replaces the venue's basket wholesale — merge with any
       // existing lines first so we never clobber what the user already added.
-      let mergedFromExisting = 0;
+      const loc = getLocation();
+      if (!loc) return errText("Set the actual delivery location first. No cart was written.");
+      const page = await getBasketsPage(loc.lat, loc.lon);
+      if (!Array.isArray(page?.baskets)) return errText("Could not verify existing baskets. No cart was written.");
+      const existing = findBasketForVenue(page, venue_id);
+      const mergedFromExisting = existing?.items?.length || 0;
+      // Do not merge duplicate weighted/configured products: a count-only merge
+      // could change the user's original weight or options. Review manually.
+      if (existing?.items?.some(line => body.items.some(i => i.id === line.id &&
+          (i.weighted_item_info || line.weighted_item_info || i.options?.length || line.options?.length)))) {
+        return errText("A matching weighted or configured item is already in your basket. Review it before changing quantities. No cart was written.");
+      }
+      if (mergedFromExisting) body = { ...body, items: mergeBasketItems(existing.items, body.items) };
+      // Never automatically replay this mutation; after an ambiguous response,
+      // only a new basket read can distinguish a successful write from failure.
+      const r = await woltFetch(BASKET_URL, { method: "POST", body, retry429Ms: [], retryMutation: false });
+      if (!r.ok) return errText(`cart write returned HTTP ${r.status}. Read your basket before any retry.`);
+      let verification;
       try {
-        const loc = getLocation();
-        const existing = loc ? findBasketForVenue(await getBasketsPage(loc.lat, loc.lon), venue_id) : null;
-        if (existing?.items?.length) {
-          body = { ...body, items: mergeBasketItems(existing.items, body.items) };
-          mergedFromExisting = existing.items.length;
-        }
-      } catch (e) { /* best effort — a fresh basket write is still correct */ }
-      const r = await woltFetch(BASKET_URL, { method: "POST", body });
-      if (!r.ok) return errText(`cart write failed: HTTP ${r.status} ${r.text.slice(0, 300)}`);
-      // Read-after-write: Wolt's basket POST returns success even for lines it
-      // silently discards (invalid weight, unavailable item). Re-read the
-      // basket and diff, so "ok" is never claimed for a line that isn't there.
-      let verification = {};
-      try {
-        const loc = getLocation();
-        if (loc) {
-          const after = findBasketForVenue(await getBasketsPage(loc.lat, loc.lon), venue_id);
-          const present = new Set((after?.items || []).map((i) => i.id));
-          const dropped = items.filter((it) => !present.has(it.id)).map((it) => it.name);
-          verification = {
-            verified: true,
-            linesInBasket: (after?.items || []).length,
-            ...(dropped.length ? {
-              droppedLines: dropped,
-              droppedNote: "Wolt accepted the write but silently DROPPED these lines — usually an invalid weight (must be a multiple of the item's gramsPerStep) or an unavailable item. They are NOT in the cart: fix and re-add them, and don't tell the user they're included."
-            } : {})
-          };
-        }
-      } catch (e) { /* verification is best-effort; the write itself succeeded */ }
+        const after = findBasketForVenue(await getBasketsPage(loc.lat, loc.lon), venue_id);
+        const actual = new Map((after?.items || []).map(i => [i.id, i]));
+        const discrepancies = body.items.filter(i => {
+          const a = actual.get(i.id);
+          return !a || a.count !== i.count || (i.weighted_item_info &&
+            a.weighted_item_info?.purchased_weight_in_grams !== i.weighted_item_info.purchased_weight_in_grams);
+        }).map(i => i.name);
+        verification = { verified: discrepancies.length === 0, linesInBasket: actual.size, discrepancies };
+      } catch {
+        verification = { verified: false, note: "The write outcome could not be verified. Read your cart before retrying." };
+      }
       let checkoutUrl = "https://wolt.com";
       if (venue_slug && country && city_slug) {
         checkoutUrl = `https://wolt.com/en/${country}/${city_slug}/venue/${venue_slug}`;
@@ -424,11 +423,11 @@ server.tool(
         if (checkoutUrl === "https://wolt.com") checkoutUrl = `https://wolt.com/search?q=${encodeURIComponent(venue_slug)}`;
       }
       return text({
-        ok: true, status: r.status, basketId: r.json?.id ?? null, itemsWritten: items.length, existingLinesPreserved: mergedFromExisting,
+        ok: verification.verified, status: r.status, basketId: r.json?.id ?? null, itemsRequested: items.length, existingLinesPreserved: mergedFromExisting,
         ...(adjustments.length ? { adjustments } : {}),
         ...verification,
         checkoutUrl,
-        note: `Basket written. Give the user this link to review and check out: ${checkoutUrl}. Then call checkout_preview for the delivery-included total.`
+        note: verification.verified ? `Basket verified. Review and pay on Wolt: ${checkoutUrl}.` : "Basket not verified. Do not retry until read and reconciled."
       });
     } catch (e) {
       return errText(e.message);
@@ -468,7 +467,7 @@ server.tool(
   { basket_id: z.string().describe("Basket id from get_baskets") },
   async ({ basket_id }) => {
     try {
-      const r = await woltFetch(BASKETS_DELETE_URL, { method: "POST", body: { ids: [basket_id] } });
+      const r = await woltFetch(BASKETS_DELETE_URL, { method: "POST", body: { ids: [basket_id] }, retryMutation: false });
       if (!r.ok) return errText(`basket delete failed: HTTP ${r.status} ${r.text.slice(0, 200)}`);
       return text({ ok: true, deleted: basket_id });
     } catch (e) {
@@ -801,7 +800,7 @@ server.tool(
       const remaining = (basket.items || []).filter((it) => it.id !== item_id);
       if (count === 0 && remaining.length === 0) {
         // last line → delete the basket
-        const r = await woltFetch(BASKETS_DELETE_URL, { method: "POST", body: { ids: [basket.id] } });
+        const r = await woltFetch(BASKETS_DELETE_URL, { method: "POST", body: { ids: [basket.id] }, retryMutation: false });
         if (!r.ok) return errText(`basket delete failed: HTTP ${r.status} ${r.text.slice(0, 200)}`);
         return text({ ok: true, removedItem: item_id, basketDeleted: basket.id });
       }
@@ -814,7 +813,7 @@ server.tool(
       const currency = resolveCurrency({ currency: basket.currency, country: basket.venue?.country });
       if (!currency) return errText(`basket ${basket.id} has no currency on record and the venue's market is unknown — nothing was changed. Re-add the line with add_to_cart (passing currency) instead.`);
       const body = { items, venue_id, currency };
-      const r = await woltFetch(BASKET_URL, { method: "POST", body });
+      const r = await woltFetch(BASKET_URL, { method: "POST", body, retryMutation: false });
       if (!r.ok) return errText(`cart update failed: HTTP ${r.status} ${r.text.slice(0, 300)}`);
       return text({ ok: true, itemId: item_id, newCount: count, linesNow: items.length, note: count === 0 ? "Line removed. Verify with get_baskets — if the line reappears, Wolt may not support removing single lines from multi-line baskets server-side." : "Count updated." });
     } catch (e) {

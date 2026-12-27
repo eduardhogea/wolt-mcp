@@ -21,7 +21,7 @@ export const isVenueObjectId = (id) => /^[a-f0-9]{24}$/.test(String(id || ""));
 const CURRENCY_BY_COUNTRY = Object.fromEntries(
   Object.entries({
     EUR: ["FIN", "EST", "LVA", "LTU", "DEU", "AUT", "GRC", "CYP", "MLT", "HRV", "SVN", "SVK", "LUX", "MNE", "NLD", "IRL", "ITA", "FRA", "BEL", "ESP", "PRT"],
-    SEK: ["SWE"], NOK: ["NOR"], DKK: ["DNK"], ISK: ["ISL"],
+    SEK: ["SWE"], NOK: ["NOR"], DKK: ["DNK"], ISK: ["ISL"], RON: ["ROU"],
     PLN: ["POL"], CZK: ["CZE"], HUF: ["HUN"], RSD: ["SRB"], ALL: ["ALB"],
     ILS: ["ISR"], GEL: ["GEO"], AZN: ["AZE"], KZT: ["KAZ"], UZS: ["UZB"], KGS: ["KGZ"],
     JPY: ["JPN"]
@@ -158,7 +158,7 @@ export function buildBasketBody(selections, venueId, currency) {
         id: o.id,
         values: (o.values || []).map((v) => ({ id: v.id, count: v.count > 0 ? v.count : 1, price: v.price || 0 }))
       })),
-      substitution_settings: { is_allowed: true }
+      substitution_settings: { is_allowed: false }
     };
     if (candidate.isWeighted) {
       item.weighted_item_info = {

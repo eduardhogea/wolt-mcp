@@ -8,3 +8,7 @@ tokens.json
 .wolt-mcp/
 # demo render output
 docs/demo-src/frames/
+
+# local test caches and state
+.npm-cache/
+.demo-state/

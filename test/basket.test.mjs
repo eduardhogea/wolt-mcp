@@ -26,7 +26,7 @@ assert.deepEqual(body.items[0], {
   name: "Crushed tomatoes, 800 g",
   price: 1450,
   options: [],
-  substitution_settings: { is_allowed: true }
+  substitution_settings: { is_allowed: false }
 });
 
 // weighted item — carries weighted_item_info like the spike's ground beef
@@ -50,6 +50,7 @@ assert.equal(currencyForCountry("FIN"), "EUR");
 assert.equal(currencyForCountry("swe"), "SEK");
 assert.equal(currencyForCountry("JPN"), "JPY");
 assert.equal(currencyForCountry("POL"), "PLN");
+assert.equal(currencyForCountry("rou"), "RON");
 assert.equal(currencyForCountry("GEO"), "GEL");
 assert.equal(currencyForCountry("ISR"), "ILS");
 assert.equal(currencyForCountry("XXX"), null, "unknown market -> null");
