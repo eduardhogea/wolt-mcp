@@ -29,10 +29,26 @@ basket mutation. For a real recipe:
    retry. Inspect discrepancies before doing anything further; verify the cart
    and preview the checkout. The shopper reviews and checks out on Wolt.
 
-Authentication is separate from code. The upstream project supports an owner-run
-login in an isolated browser profile; it saves a renewable Wolt token locally.
-Never paste tokens in chat, publish them, or copy authenticated state into this
-repository. Keep state outside the checkout with owner-only permissions; review
-the source and dependency audit before choosing to connect a real account.
+## Secure local Mac profile
+Authentication is separate from code. The shopping-only profile refuses
+plaintext token storage, only accepts the owner-controlled macOS Keychain
+helper, enforces an endpoint allowlist, and blocks redirects. It does not expose
+payment-method, payment, order placement, or general account tools.
+
+Compile the native Keychain helper and configure its absolute path:
+```sh
+swiftc keychain/wolt-keychain.swift -o keychain/wolt-keychain
+export WOLT_KEYCHAIN_HELPER="$PWD/keychain/wolt-keychain"
+node connect-local.mjs
+```
+The owner signs in at wolt.com in a disposable, isolated Chrome profile with a
+private debugging pipe, not an open debugging port. Only the Wolt session
+credential is saved in the local Keychain. No card input is required. Never paste
+tokens in chat, publish them, or copy authenticated state into this repository.
+Review source and audit before connecting. For revocation, sign out/revoke the
+Wolt session through the official service and delete the Keychain item with the
+helper's `delete` action. A renewable consumer token is sensitive and has broad
+upstream permissions: the local tool restrictions do not narrow it at Wolt.
+Always pay directly in the official app/site.
 ``call.mjs`` deliberately excludes payment-method access, token entry, login, and
 account profile reads from its client tool allowlist. It cannot place orders.

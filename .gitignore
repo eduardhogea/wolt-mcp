@@ -12,3 +12,6 @@ docs/demo-src/frames/
 # local test caches and state
 .npm-cache/
 .demo-state/
+
+# Built local credential helper
+mcp/keychain/wolt-keychain

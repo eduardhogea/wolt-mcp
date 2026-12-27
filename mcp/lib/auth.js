@@ -15,6 +15,7 @@
 //
 // Sources of truth, in order: the state file, then WOLT_BEARER_TOKEN /
 // WOLT_REFRESH_TOKEN env (seed on first run, e.g. from the .mcpb settings form).
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -29,16 +30,19 @@ const EXPIRY_MARGIN_MS = 2 * 60 * 1000; // refresh when <2 min left
 // usable token. Written as an instruction to the client model so it relays a
 // warm, non-technical setup prompt to the user rather than dumping an error.
 export const NEEDS_TOKEN_MESSAGE = (hadExpired) =>
-  `SETUP NEEDED — relay this to the user warmly, don't show it as an error:\n\n` +
-  `${hadExpired ? "Your Wolt sign-in expired and I can't refresh it." : "To use your Wolt cart, I need to connect to your Wolt account once."} ` +
-  `The easy way (no technical steps): I'll run login_via_chrome — a browser window opens on wolt.com, ` +
-  `you log in normally, and that's it. You only do this once; it renews itself afterwards. ` +
-  `Note the window uses a separate, empty browser profile, so you'll sign into Wolt fresh there — ` +
-  `your everyday profile isn't touched. Needs Chrome, Edge, Brave or another Chromium browser.\n\n` +
-  `On Firefox or Safari, they can instead open a logged-in wolt.com tab, go to DevTools → Network, ` +
-  `find a POST to authentication.wolt.com/v1/wauth2/access_token, copy "refresh_token" from the request ` +
-  `payload, and paste it here — I'll store it with set_wolt_token.\n\n` +
-  `(Searching stores works without this — it's only needed for your cart and account.)`;
+  hadExpired ? "Wolt session expired. Reconnect in the account owner's local sign-in flow."
+    : "Wolt account not connected. Search is available; basket management requires owner sign-in. Never paste passwords or tokens into chat.";
+
+const helper = process.env.WOLT_KEYCHAIN_HELPER || null;
+const secure = process.env.WOLT_SHOPPING_ONLY === "1" || process.env.WOLT_KEYCHAIN_REQUIRED === "1";
+function keychain(action, input) {
+  if (!helper || !helper.startsWith("/")) throw new Error("Local Keychain helper is not configured");
+  try {
+    return execFileSync(helper, [action], { input, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], timeout: 30000 });
+  } catch {
+    throw new Error("Keychain operation failed; account data not released");
+  }
+}
 
 export function jwtExpiryMs(token) {
   try {
@@ -48,10 +52,14 @@ export function jwtExpiryMs(token) {
 }
 
 function loadState() {
+  if (helper) return JSON.parse(keychain("read"));
+  if (secure) return {};
   try { return JSON.parse(readFileSync(STATE_FILE, "utf8")); } catch (e) { return {}; }
 }
 
 function saveState(state) {
+  if (helper) { keychain("write", JSON.stringify(state)); return; }
+  if (secure) throw new Error("Keychain required; refusing plaintext token storage");
   mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
   writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { mode: 0o600 });
   try { chmodSync(STATE_FILE, 0o600); } catch (e) {}
@@ -61,6 +69,7 @@ function saveState(state) {
 // a rotated refresh token in the file beats a stale one in the settings form).
 function currentState() {
   const state = loadState();
+  if (secure || helper) return state;
   const envAccess = (process.env.WOLT_BEARER_TOKEN || "").replace(/^Bearer /i, "") || null;
   const envRefresh = process.env.WOLT_REFRESH_TOKEN || null;
   if (envAccess && !state.accessToken) state.accessToken = envAccess;
@@ -107,6 +116,7 @@ export function setTokens({ accessToken, refreshToken }) {
 async function postRefresh(refreshToken) {
   const res = await fetch(AUTH_URL, {
     method: "POST",
+    redirect: "error", signal: AbortSignal.timeout(15000),
     headers: { ...woltHeaders(), "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken })
   });
@@ -115,7 +125,7 @@ async function postRefresh(refreshToken) {
     // Carry the status: callers need to tell "Wolt refused this token" (4xx,
     // the token is dead) from "the request didn't get through" (5xx/network,
     // worth retrying with the same token).
-    const err = new Error(`HTTP ${res.status} ${body.slice(0, 200)}`);
+    const err = new Error(`Wolt refresh returned HTTP ${res.status}`);
     err.status = res.status;
     throw err;
   }
@@ -134,13 +144,14 @@ export async function refreshAccessToken() {
   for (const candidate of candidates) {
     try {
       const { access, refresh } = await postRefresh(candidate);
-      if (refresh) state.rotatedRefreshToken = refresh; // separate slot — bootstrap stays pinned
+      if (refresh && helper) { state.refreshToken = refresh; delete state.rotatedRefreshToken; }
+      else if (refresh) state.rotatedRefreshToken = refresh; // separate slot — bootstrap stays pinned
       state.accessToken = access;
       saveState(state);
       return access;
     } catch (e) { lastErr = e; }
   }
-  const err = new Error(`token refresh failed: ${lastErr.message} — paste a fresh token with set_wolt_token`);
+  const err = new Error(`token refresh failed: ${lastErr.message} — reconnect through the local owner sign-in flow`);
   if (lastErr.status) err.status = lastErr.status;
   throw err;
 }
@@ -194,6 +205,6 @@ export function describeTokens() {
     accessTokenMinutesLeft: exp ? Math.round((exp - Date.now()) / 60000) : null,
     refreshTokenStored: !!(state.refreshToken || state.rotatedRefreshToken),
     autoRefresh: !!(state.refreshToken || state.rotatedRefreshToken),
-    stateFile: STATE_FILE
+    storage: helper ? "macOS Keychain" : secure ? "not configured" : "local file"
   };
 }

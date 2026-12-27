@@ -138,7 +138,7 @@ export async function checkoutPreview({ venueId, venueSlug = null, lat, lon, cou
   };
 
   const r = await woltFetch(CHECKOUT_URL, { method: "POST", body: payload });
-  if (!r.ok) throw new Error(`checkout preview failed: HTTP ${r.status} ${r.text.slice(0, 300)}`);
+  if (!r.ok) throw new Error(`checkout preview failed: HTTP ${r.status}`);
   const j = r.json || {};
   return {
     payableAmount: j.payable_amount ?? null,

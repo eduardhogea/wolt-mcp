@@ -9,6 +9,7 @@
 // ingredients × retry-searches) and any future tool re-multiplies them. On any
 // 429 the WHOLE fleet pauses (shared cooldown), not just the one request.
 import { getAccessToken, refreshAccessToken } from "./auth.js";
+import { checkShoppingRequest } from "./shopping-policy.js";
 import { woltHeaders } from "./headers.js";
 
 // Tuning knobs — one-line adjustable after live observation.
@@ -59,12 +60,15 @@ function retryAfterMs(res) {
 // user-facing setup guidance from auth.js) or network-level failure.
 // retry429Ms is injectable so tests don't sleep through real backoffs.
 export async function woltFetch(url, { method = "GET", body = null, lang = "en", auth = true, fetchImpl = null, retry429Ms = RETRY_429_MS, retryMutation = true } = {}) {
+  if (process.env.WOLT_SHOPPING_ONLY === "1") auth = checkShoppingRequest(url, method, auth);
   const impl = fetchImpl || injectedFetch || fetch;
   const doFetch = async (token) => {
     await acquire();
     try {
       return await impl(url, {
         method,
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
         headers: woltHeaders({ token, json: body != null, lang }),
         body: body != null ? JSON.stringify(body) : undefined
       });

@@ -7,12 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 
-const allowed = new Set([
-  "search_products", "search_venues", "get_venue", "get_venue_menu",
-  "get_venue_categories", "find_item", "plan_cart", "wolt_status",
-  "use_saved_address", "set_location", "get_baskets", "add_to_cart",
-  "checkout_preview", "update_cart_item"
-]);
+import { SHOPPING_TOOLS as allowed } from "./lib/shopping-policy.js";
 const name = process.argv[2];
 if (name !== "--list" && !allowed.has(name)) {
   console.error("Choose an allowed tool or --list. Login, token entry, account profile, payment methods and ordering are not exposed.");
@@ -26,7 +21,7 @@ if (name === "add_to_cart" && (!args.venue_slug || !args.currency || !args.items
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [fileURLToPath(new URL("./server.mjs", import.meta.url))],
-  env: { ...process.env }
+  env: { ...process.env, WOLT_SHOPPING_ONLY: "1", WOLT_BEARER_TOKEN: "", WOLT_REFRESH_TOKEN: "" }
 });
 const client = new Client({ name: "local-shopping", version: "1.0.0" }, { capabilities: {} });
 try {

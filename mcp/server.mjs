@@ -9,6 +9,7 @@
 // Auth: search needs none. Account and basket calls need a token — connect once
 // via login_via_chrome (or set_wolt_token); it auto-renews after that.
 // See docs/architecture.md for how the API layer works.
+import { SHOPPING_TOOLS } from "./lib/shopping-policy.js";
 import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -57,7 +58,7 @@ async function needLocation(lat, lon) {
 
 async function getBasketsPage(lat, lon) {
   const r = await woltFetch(`${BASKETS_PAGE_URL}?lat=${lat}&lon=${lon}`);
-  if (!r.ok) throw new Error(`baskets fetch failed: HTTP ${r.status} ${r.text.slice(0, 200)}`);
+  if (!r.ok) throw new Error(`baskets fetch failed: HTTP ${r.status}`);
   return r.json;
 }
 
@@ -138,6 +139,11 @@ const { version: VERSION } = createRequire(import.meta.url)("./package.json");
 const server = new McpServer({ name: "wolt-mcp", version: VERSION }, {
   instructions: "When the user wants to BUY something (not just browse), call wolt_status FIRST — it live-verifies the Wolt login. If it reports loginNeeded, sort the login out with the user (login_via_chrome, or set_wolt_token on Firefox/Safari) before searching and planning, so the work isn't lost to an expired session mid-checkout. Searching and browsing venues never need a login. For the delivery address: use_saved_address pulls the user's saved Wolt addresses and sets one as the search location (get_wolt_profile does NOT have addresses); a spoken address goes through resolve_address + set_location. Baskets are single-venue: source every item from one store. The fast path for a shopping list is wolt_status -> use_saved_address (if no location) -> ONE plan_cart call (it auto-picks the store and reports runner-up coverage) -> review the matches -> add_to_cart -> checkout_preview. wolt_status and the address tools report the market's catalogLanguage — translate the ingredient list into it BEFORE calling plan_cart (Greek in Greece, Japanese in Japan, Hebrew in Israel, Georgian in Georgia, and so on), and write each product in dictionary form (singular nominative, like a shelf label) since catalog search matches prefixes and inflected words find little or nothing; plan_cart refuses off-language lists with needsTranslation. Don't compare stores manually with repeated searches unless the user asks, and never write a lowCoverage plan without agreeing with the user first."
 });
+
+if (process.env.WOLT_SHOPPING_ONLY === "1") {
+  const register = server.tool.bind(server);
+  server.tool = (name, ...args) => SHOPPING_TOOLS.has(name) ? register(name, ...args) : undefined;
+}
 
 // --- search_products: one ingredient -> candidate products (no auth) ---
 server.tool(
@@ -224,7 +230,7 @@ server.tool(
   async ({ address_id }) => {
     try {
       const r = await woltFetch("https://restaurant-api.wolt.com/v2/delivery/info");
-      if (!r.ok) return errText(`address fetch failed: HTTP ${r.status} ${r.text.slice(0, 200)}`);
+      if (!r.ok) return errText(`address fetch failed: HTTP ${r.status}`);
       const rows = r.json?.results || r.json?.addresses || [];
       // Live-verified shape: coordinates are GeoJSON [lon, lat] under
       // location.user_coordinates (user's pin) or google_place_coordinates.
@@ -247,8 +253,8 @@ server.tool(
         : addresses.length === 1 ? addresses[0]
         : addresses.find((a) => a.labelType === "home") || null;
       if (!pick) return text({ addresses, note: "Multiple addresses and none labeled home — ask the user which to use, then call again with address_id." });
-      const saved = setLocation({ lat: pick.lat, lon: pick.lon, label: pick.alias ? `${pick.alias} — ${pick.address}` : pick.address });
-      return text({ saved, pickedAddressId: pick.id, addresses, ...(await marketLanguageFields(pick.lat, pick.lon)) });
+      const saved = setLocation({ lat: pick.lat, lon: pick.lon, label: pick.alias || pick.labelType || "Selected delivery address" });
+      return text({ saved: { label: pick.alias || pick.labelType || "Selected delivery address" }, pickedAddressId: pick.id, ...(await marketLanguageFields(pick.lat, pick.lon)) });
     } catch (e) {
       return errText(e.message);
     }
@@ -468,7 +474,7 @@ server.tool(
   async ({ basket_id }) => {
     try {
       const r = await woltFetch(BASKETS_DELETE_URL, { method: "POST", body: { ids: [basket_id] }, retryMutation: false });
-      if (!r.ok) return errText(`basket delete failed: HTTP ${r.status} ${r.text.slice(0, 200)}`);
+      if (!r.ok) return errText(`basket delete failed: HTTP ${r.status}`);
       return text({ ok: true, deleted: basket_id });
     } catch (e) {
       return errText(e.message);
@@ -733,7 +739,7 @@ server.tool(
   async ({ venue_id }) => {
     try {
       const r = await woltFetch(`https://restaurant-api.wolt.com/v3/venues/favourites/${venue_id}`, { method: "PUT" });
-      if (!r.ok) return errText(`add favorite failed: HTTP ${r.status} ${r.text.slice(0, 200)}`);
+      if (!r.ok) return errText(`add favorite failed: HTTP ${r.status}`);
       return text({ ok: true, favorited: venue_id });
     } catch (e) { return errText(e.message); }
   }
@@ -746,7 +752,7 @@ server.tool(
   async ({ venue_id }) => {
     try {
       const r = await woltFetch(`https://restaurant-api.wolt.com/v3/venues/favourites/${venue_id}`, { method: "DELETE" });
-      if (!r.ok) return errText(`remove favorite failed: HTTP ${r.status} ${r.text.slice(0, 200)}`);
+      if (!r.ok) return errText(`remove favorite failed: HTTP ${r.status}`);
       return text({ ok: true, unfavorited: venue_id });
     } catch (e) { return errText(e.message); }
   }
@@ -771,7 +777,9 @@ server.tool(
         lat, lon, tip, promoCode: promo_code || null
       });
       const { raw, ...summary } = preview; // keep the tool result compact
-      return text(summary);
+      return text(process.env.WOLT_SHOPPING_ONLY === "1"
+        ? { payableAmount: summary.payableAmount, currency: summary.currency, rows: summary.rows, warnings: summary.warnings }
+        : summary);
     } catch (e) {
       return errText(e.message);
     }
@@ -801,7 +809,7 @@ server.tool(
       if (count === 0 && remaining.length === 0) {
         // last line → delete the basket
         const r = await woltFetch(BASKETS_DELETE_URL, { method: "POST", body: { ids: [basket.id] }, retryMutation: false });
-        if (!r.ok) return errText(`basket delete failed: HTTP ${r.status} ${r.text.slice(0, 200)}`);
+        if (!r.ok) return errText(`basket delete failed: HTTP ${r.status}`);
         return text({ ok: true, removedItem: item_id, basketDeleted: basket.id });
       }
       const items = mergeBasketItems(count === 0 ? remaining : basket.items, [])
@@ -814,7 +822,7 @@ server.tool(
       if (!currency) return errText(`basket ${basket.id} has no currency on record and the venue's market is unknown — nothing was changed. Re-add the line with add_to_cart (passing currency) instead.`);
       const body = { items, venue_id, currency };
       const r = await woltFetch(BASKET_URL, { method: "POST", body, retryMutation: false });
-      if (!r.ok) return errText(`cart update failed: HTTP ${r.status} ${r.text.slice(0, 300)}`);
+      if (!r.ok) return errText(`cart update failed: HTTP ${r.status}`);
       return text({ ok: true, itemId: item_id, newCount: count, linesNow: items.length, note: count === 0 ? "Line removed. Verify with get_baskets — if the line reappears, Wolt may not support removing single lines from multi-line baskets server-side." : "Count updated." });
     } catch (e) {
       return errText(e.message);
@@ -866,7 +874,7 @@ server.tool(
   async () => {
     try {
       const r = await woltFetch("https://restaurant-api.wolt.com/v1/user/me");
-      if (!r.ok) return errText(`profile fetch failed: HTTP ${r.status} ${r.text.slice(0, 200)}`);
+      if (!r.ok) return errText(`profile fetch failed: HTTP ${r.status}`);
       return text(r.json ?? r.text);
     } catch (e) {
       return errText(e.message);
@@ -889,7 +897,7 @@ server.tool(
 // --- wolt_status: live login check + location ---
 server.tool(
   "wolt_status",
-  "Call this FIRST whenever the user wants to buy or manage their account: it live-verifies the Wolt login (refreshing the access token if needed) and reports the configured location plus the market's catalogLanguage — write product queries and plan_cart ingredient lines in that language (translate them yourself). If loginNeeded is true, offer login_via_chrome (or set_wolt_token) before planning a cart. Search works without a token.",
+  "Call this FIRST whenever the user wants to buy or manage their account: it live-verifies the Wolt login (refreshing the access token if needed) and reports the configured location plus the market's catalogLanguage — write product queries and plan_cart ingredient lines in that language (translate them yourself). If loginNeeded is true, ask the owner to reconnect using their local sign-in flow. Never ask for credentials in chat. Search works without a token.",
   async () => {
     // Actually exercise the token chain instead of reporting what's on disk —
     // a stored refresh token can be stale, and finding that out here beats
