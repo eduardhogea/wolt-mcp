@@ -9,6 +9,8 @@
 // Auth: search needs none. Account and basket calls need a token — connect once
 // via login_via_chrome (or set_wolt_token); it auto-renews after that.
 // See docs/architecture.md for how the API layer works.
+import { searchDeals, nearbyOffers } from "./lib/deals.js";
+import { priceFields } from "./lib/quantity.js";
 import { SHOPPING_TOOLS } from "./lib/shopping-policy.js";
 import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -166,7 +168,7 @@ server.tool(
         return text({
           query, venue: { venueId: venue.venueId, slug: venue_slug, name: venue.name, currency: venue.currency, catalogLanguage },
           count: hits.length,
-          items: hits.slice(0, 15).map((c) => ({ itemId: c.itemId, name: c.name, price: c.price, ...(c.isWeighted ? { isWeighted: true, sellByWeight: c.sellByWeight } : {}) })),
+          items: hits.slice(0, 15).map((c) => ({ itemId: c.itemId, name: c.name, price: c.price, ...priceFields(c), ...(c.isWeighted ? { isWeighted: true, sellByWeight: c.sellByWeight } : {}) })),
           ...(catalogLanguage && isNonLatinLang(catalogLanguage) && !sameScript(query, catalogLanguage)
             ? { languageNote: `This catalog is indexed in '${catalogLanguage}' and the query isn't — results may be poor or wrong-form. Translate the query to ${catalogLanguage} and retry for better matches.` }
             : {})
@@ -187,7 +189,7 @@ server.tool(
         venues[c.venueId] ||= { name: c.venueName, slug: c.venueSlug, rating: c.venueRating, citySlug: c.citySlug, country: c.country };
         return {
           itemId: c.itemId, name: c.name, price: c.price, currency: c.currency,
-          venueId: c.venueId, isWeighted: c.isWeighted, unitSize: c.unitSizeText
+          venueId: c.venueId, isWeighted: c.isWeighted, unitSize: c.unitSizeText, ...priceFields(c), deliveryFeeHeadline:c.deliveryFee
         };
       });
       return text({ query, count: top.length, items: top, venues });
@@ -195,6 +197,16 @@ server.tool(
       return errText(`search failed: ${e.message}`);
     }
   }
+);
+
+// Public, read-only promotion tools. No vouchers are applied and no basket is modified.
+server.tool("search_deals", "Find real Wolt grocery discounts on named ingredients. Uses a published original price for the exact product, not inferred savings. Check relevance and package price, rather than buying solely by percent discount. Minor currency units.",
+  {queries:z.array(z.string().trim().min(1).max(100)).min(1).max(8),min_discount_percent:z.number().min(0).max(100).default(5),limit:z.number().int().min(1).max(20).default(12),lat:z.number().optional(),lon:z.number().optional()},
+  async ({queries,min_discount_percent,limit,lat,lon})=>{try{({lat,lon}=await needLocation(lat,lon));return text({results:await searchDeals(queries,{lat,lon,minDiscountPercent:min_discount_percent,limit,lang:"ro"}),note:"Compare exact products; no purchases, no discounts applied, prices may change."});}catch(e){return errText(e.message);}}
+);
+server.tool("nearby_grocery_offers", "List advertised grocery promotions near the saved location, with current delivery headline and store order minimum. Checkout is the only authoritative final total. Read-only.",
+  {limit:z.number().int().min(1).max(15).default(12),lat:z.number().optional(),lon:z.number().optional()},
+  async ({limit,lat,lon})=>{try{({lat,lon}=await needLocation(lat,lon));return text(await nearbyOffers({lat,lon,limit}));}catch(e){return errText(e.message);}}
 );
 
 // --- search_restaurant_dishes: restaurant food, separate from groceries ---
@@ -306,7 +318,7 @@ server.tool(
           return text({
             ...planResponse(best, ingredients.length),
             evaluatedVenues: plans.map((p) => ({
-              name: p.venue.name, slug: p.venue.slug, coverage: `${p.coverageCount}/${ingredients.length}`,
+              name: p.venue.name, slug: p.venue.slug, coverage: `${p.coverageCount}/${ingredients.length}`, minimumOrderMinor:p.venue.minimumOrderMinor, knownSubtotalMinor:p.quantitySubtotal, estimatedQuantityLines:p.knownQuantityCount, totalComparable:p.knownQuantityCount===ingredients.length&&p.coverageCount===ingredients.length,
               ...(p.searchErrors ? { searchErrors: p.searchErrors } : {})
             }))
           });
@@ -320,7 +332,7 @@ server.tool(
         coverage: `${chosen.length}/${ingredients.length}`,
         lineItems: chosen.map((c) => ({ ingredient: c.ingredient, name: c.candidate.name, itemId: c.candidate.itemId, price: c.candidate.price, isWeighted: c.candidate.isWeighted })),
         missing,
-        basket: currency ? buildBasketBody(chosen.map((c) => ({ candidate: c.candidate, count: 1 })), venue.venueId, currency) : null,
+        basket: currency && process.env.WOLT_SHOPPING_ONLY!=="1" ? buildBasketBody(chosen.map((c) => ({ candidate: c.candidate, count: 1 })), venue.venueId, currency) : null,
         ...(currency ? {} : { basketNote: "No currency on record for this venue — call add_to_cart with an explicit currency taken from search_products results." })
       });
     } catch (e) {
@@ -380,9 +392,22 @@ server.tool(
       // line against how the catalog actually sells it, and snap weighted
       // grams onto the item's step — either kind of mismatch is a line Wolt
       // accepts and then silently repairs or removes.
-      const adjustments = venue_slug
-        ? reconcileWeightedItems(items, await getWeightConfigs(venue_slug, items.map((it) => it.id)))
-        : [];
+      const configs = venue_slug ? await getWeightConfigs(venue_slug, items.map(it=>it.id)) : null;
+      if (process.env.WOLT_SHOPPING_ONLY==="1") {
+        if(!venue_slug||!configs) return errText("Could not verify the current assortment; no basket written.");
+        for (const it of items) {
+          const cfg=configs.get(it.id);
+          if (!cfg||cfg.disabled||cfg.available===0||cfg.price!==it.price||
+            (Number.isFinite(cfg.maxQuantity)&&it.count>cfg.maxQuantity)||
+            (cfg.gramsPerStep==null&&Number.isFinite(cfg.available)&&it.count>cfg.available)) {
+              return errText("An item changed price, is unavailable or exceeds stock. Refresh candidates; no basket written.");
+          }
+          if (cfg.gramsPerStep!=null&&(!it.weighted||!Number.isInteger(it.grams)||it.grams<=0||it.grams%cfg.gramsPerStep!==0))
+            return errText("Explicit, catalog-compatible grams required for a weighted item. No basket written.");
+          if (cfg.gramsPerStep==null&&it.weighted) return errText("This item is sold by count; review quantity. No basket written.");
+        }
+      }
+      const adjustments = configs ? reconcileWeightedItems(items,configs) : [];
       let body = buildBasketBody(
         items.map((it) => ({ candidate: { itemId: it.id, name: it.name, price: it.price, isWeighted: it.weighted }, count: it.count, grams: it.grams || undefined, options: it.options })),
         venue_id, currency

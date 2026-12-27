@@ -24,6 +24,9 @@ function collectRecipes(node, out) {
     return;
   }
   if (node["@graph"]) collectRecipes(node["@graph"], out);
+  if (node.mainEntity) collectRecipes(node.mainEntity, out);
+  if (node.itemListElement) collectRecipes(node.itemListElement, out);
+  if (node.item) collectRecipes(node.item, out);
   const type = node["@type"];
   const isRecipe = type === "Recipe" || (Array.isArray(type) && type.includes("Recipe"));
   if (isRecipe) out.push(node);
@@ -41,7 +44,9 @@ export function parseRecipe(html) {
     .map((s) => String(s).replace(/\s+/g, " ").trim())
     .filter(Boolean);
   if (!ingredients.length) return null;
-  return { title: String(r.name || "").trim() || null, ingredients };
+  const y = r.recipeYield;
+  const yields = Array.isArray(y) ? y.map(String).filter(Boolean).join(" / ") : ["string","number"].includes(typeof y) ? String(y) : null;
+  return { title: String(r.name || "").trim() || null, ingredients, ...(yields?{yields}:{}) };
 }
 
 // Very rough heuristic parse of a "2 cups flour" style line into

@@ -92,6 +92,13 @@ export function normalizeSearchResponse(json, { mode = "grocery" } = {}) {
         country,
         isWeighted: !!entry.link?.menu_item_details?.is_sold_by_weight,
         unitSizeText: mi.unit_size_v2 || null,
+        unitSizeValue: details.unit_size ?? null,
+        unitSizeType: details.unit_size_type ?? null,
+        unitPrice: details.unit_price ?? null,
+        unitPriceType: details.unit_price_type ?? null,
+        originalPrice: details.original_price ?? mi.original_price ?? null,
+        deliveryFee: details.delivery_price ?? mi.delivery_price ?? null,
+        priceExcludesDeposit: !!details.price_excludes_deposit,
         image: mi.image?.url || null
       });
     }

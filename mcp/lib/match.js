@@ -67,7 +67,9 @@ const FORM_HINTS = [
   /\bsos\b/i, /przecier/i, /chipsy/i, /zupa/i,
   /omáčk/i, /pyré/i, /polévk/i, /szósz/i, /püré/i, /leves/i,
   /רוטב/, /מחית/, /אבקת/, /חטיף/, /ממרח/, /מרק/,
-  /\bsalsa\b/i, /\bpuré/i, /\bsopa\b/i
+  /\bsalsa\b/i, /\bpuré/i, /\bsopa\b/i,
+  /\b(?:sos(?:uri)?|pastă|praf|pudră|chipsuri|bomboane|ciocolată|ciocolata|biscuiți|biscuiti|napolitane|cozonac|cremă|crema|suc|afumat|afumată|uscat|uscată|aromată|aromat|pane|vegetal|vegetală)\b/i,
+  /\b(?:fără|fara)\s+lactoză|\b(?:fără|fara)\s+lactoza/i
 ];
 
 // Does the candidate name a form the ingredient line didn't ask for? Returns
@@ -112,4 +114,20 @@ export function rankCandidates(ingredientName, candidates, { topK = 6, minScore 
     .filter((c) => c.score >= minScore)
     .sort((a, b) => b.score - a.score || a.price - b.price)
     .slice(0, topK);
+}
+
+const fold = s => String(s).normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
+export function matchesFoodFamily(q,name) {
+  const x = fold(q), n=fold(name);
+  // High-risk Romanian query traps: a product containing the ingredient in
+  // its marketing name is not necessarily the ingredient itself. These are
+  // conservative exclusions, not a general food classifier.
+  const excluded = [
+    [/^lapte(?:\s+(?:de vaca|integral|semidegresat))?$/, /\b(?:telemea|branz[ae]|iaurt|caramele|bomboane|ciocolata|cozonac|napolitane|praf|pudra|batut|condensat|vegetal[a]?|bautura|desert|crema|gris|budinca|biscuiti|cafea|aroma)\b/],
+    [/^mozzarella$/, /\b(?:vegetal[a]?|aroma|sos|pizza|biscuiti|pasta de)\b/],
+    [/^oua?$/, /\b(?:maioneza|paste|pasta|taitei|fidea|spaghete|macaroane|tagliatelle|lasagna|tortellini|piscoturi|cozonac|aluat|clatite|salata|biscuiti|ciocolata|prajitura|praf|vegan|prepelita|rata|gasca|strut)\b/],
+    [/^faina$/, /\b(?:porumb|orez|migdale|cocos|naut|hrisca|secara|in|soia|cartofi|fara gluten)\b/],
+    [/^parmezan$/, /\b(?:aroma|sos|chipsuri|pesto|vegetal[a]?|pudra)\b/]
+  ];
+  return !excluded.some(([a,b])=>a.test(x)&&b.test(n));
 }

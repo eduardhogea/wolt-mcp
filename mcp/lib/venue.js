@@ -38,10 +38,10 @@ function cachePut(slug, venue) {
 }
 
 // Venue detail from the static page (cached 24h).
-export async function getVenue(slug) {
+export async function getVenue(slug, {fresh=false}={}) {
   const cached = cacheGet(slug);
   // Entries cached before shareUrl existed lack the field — refetch those.
-  if (cached && "shareUrl" in cached) return cached;
+  if (!fresh && cached && "shareUrl" in cached && "minimumOrder" in cached) return cached;
   const r = await woltFetch(`${VENUE_STATIC_BASE}${slug}/static`, { auth: false });
   if (!r.ok) throw new Error(`venue fetch failed for "${slug}": HTTP ${r.status}`);
   const v = r.json?.venue || {};
@@ -54,6 +54,7 @@ export async function getVenue(slug) {
     address: [v.address, v.city].filter(Boolean).join(", ") || null,
     country: v.country || null,
     currency: v.currency || null,
+    minimumOrder: r.json?.order_minimum ?? null,
     timezone: v.timezone || null,
     productLine: v.product_line || null,
     deliveryMethods: v.delivery_methods || null,
@@ -171,6 +172,14 @@ function normalizeMenuItem(it) {
     itemId: it.id,
     name: it.name,
     price: it.price ?? null,
+    originalPrice: it.original_price ?? null,
+    unitInfo: it.unit_info ?? null,
+    unitPrice: it.unit_price?.price ?? null,
+    unitPriceType: it.unit_price?.unit ?? null,
+    unitPriceBase: it.unit_price?.base ?? null,
+    availableQuantity: it.purchasable_balance ?? null,
+    maxQuantity: it.max_quantity_per_purchase ?? null,
+    priceExcludesDeposit: !!it.deposit,
     description: it.description || null,
     optionGroups: groups.length,
     requiredOptions: groups.some((g) => (g.multi_choice_config?.total_range?.min ?? 0) > 0),
@@ -191,7 +200,7 @@ export async function getWeightConfigs(slug, itemIds) {
     if (!r.ok || !Array.isArray(r.json?.items)) return null;
     const out = new Map();
     for (const it of r.json.items) {
-      out.set(it.id, { gramsPerStep: it.sell_by_weight_config?.grams_per_step ?? null });
+      out.set(it.id, { gramsPerStep: it.sell_by_weight_config?.grams_per_step ?? null, price:it.price??null, available:it.purchasable_balance??null, maxQuantity:it.max_quantity_per_purchase??null, disabled:!!it.disabled_info });
     }
     return out;
   } catch (e) { return null; }
@@ -249,7 +258,7 @@ async function searchAssortmentItems(slug, query, lang = "en") {
 // match the query's language, or Wolt translates the result names and token
 // scoring can never line them up with the query.
 export async function searchVenueItems(slug, query, { lang = "en" } = {}) {
-  return (await searchAssortmentItems(slug, query, lang)).map(normalizeMenuItem);
+  return (await searchAssortmentItems(slug, query, lang)).filter(it=>!it.disabled_info && it.purchasable_balance!==0).map(normalizeMenuItem);
 }
 
 // Browse a venue's menu; optional free-text query and/or category slug filter.

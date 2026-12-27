@@ -14,7 +14,7 @@ if (name !== "--list" && !allowed.has(name)) {
   process.exit(2);
 }
 const args = name === "--list" ? {} : JSON.parse(readFileSync(0, "utf8") || "{}");
-if (name === "add_to_cart" && (!args.venue_slug || !args.currency || !args.items?.length)) {
+if (name === "add_to_cart" && (!args.venue_slug || !args.currency || !args.items?.length || args.items.some(i=>!Number.isInteger(i.count)||i.count<=0||(i.weighted&&(!Number.isInteger(i.grams)||i.grams<=0))))) {
   console.error("Provide a verified venue slug, currency and explicit item quantities.");
   process.exit(2);
 }

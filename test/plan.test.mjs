@@ -72,4 +72,8 @@ assert(!("searchErrors" in resp) && !("degradedNote" in resp), "clean plan carri
 resp = planResponse(plan({ coverageCount: 9, lineItems: Array(9).fill({}), languageNote: "x", retryInLanguage: "el" }), 10);
 assert.equal(resp.retryInLanguage, "el", "structured retry language surfaces");
 
+// A complete, quantity-aware basket is ranked by full-pack subtotal, not
+// the label price of one package per ingredient.
+({best}=rankPlans([plan({coverageCount:5,knownQuantityCount:5,cost:100,quantitySubtotal:1200}),plan({coverageCount:5,knownQuantityCount:5,cost:300,quantitySubtotal:1000})],5));
+assert.equal(best.quantitySubtotal,1000);
 console.log("plan.test.mjs: all assertions passed");

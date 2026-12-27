@@ -1,8 +1,9 @@
 // Whole-list planning against venue catalogs: the engine behind plan_cart.
 // Lives outside server.mjs so the ranking/disqualification and preflight rules
 // are plain functions a unit test can hit.
+import { quantityEstimate, priceFields } from "./quantity.js";
 import { getVenue, getCatalogLanguage, searchVenueItems } from "./venue.js";
-import { rankCandidates, tokens } from "./match.js";
+import { rankCandidates, tokens, matchesFoodFamily } from "./match.js";
 import { parseIngredientLine } from "./recipe.js";
 import { buildBasketBody, snapGrams, resolveCurrency } from "./wolt.js";
 import { langOf, sameScript, isNonLatinLang } from "./lang.js";
@@ -57,7 +58,14 @@ export function rankPlans(plans, total) {
   const threshold = Math.ceil(total / 2);
   const qualified = plans.filter((p) => (p.searchErrors || 0) < threshold);
   const pool = [...(qualified.length ? qualified : plans)]
-    .sort((a, b) => b.coverageCount - a.coverageCount || a.cost - b.cost);
+     .sort((a, b) => {
+      if (a.coverageCount!==b.coverageCount) return b.coverageCount-a.coverageCount;
+      const completeA=a.knownQuantityCount===total&&a.coverageCount===total;
+      const completeB=b.knownQuantityCount===total&&b.coverageCount===total;
+      if(completeA&&completeB)return a.quantitySubtotal-b.quantitySubtotal;
+      if(completeA!==completeB)return completeA?-1:1;
+      return a.cost-b.cost; // provisional shortlist, never a full-basket price comparison
+    });
   return { best: pool[0] || null, allDegraded: plans.length > 0 && !qualified.length };
 }
 
@@ -92,7 +100,21 @@ export async function planAtVenue(venue_slug, ingredients) {
     // garbage (a "shrimp" miss once returned Sprite Zero). Unscorable hits
     // still go back as candidates for the model to judge — it matches by
     // meaning, which token overlap can't.
-    return { raw, hits, ranked: rankCandidates(name, hits, { topK: 3, minScore: 0.15 }) };
+    let ranked=rankCandidates(name,hits,{topK:process.env.WOLT_SHOPPING_ONLY==="1"?hits.length:3,minScore:0.15});
+    if(process.env.WOLT_SHOPPING_ONLY==="1"){
+      // For known food families, don't let an ingredient inside a dessert or
+      // dairy derivative win by lexical coincidence. Quantity-compatible and
+      // plausible same-food candidates can compete on whole-package spend.
+      const plausible=ranked.filter(c=>matchesFoodFamily(name,c.name)&&c.recall===1&&!c.addedForm);
+      const bestScore=plausible[0]?.score??1;
+      const verifiedQuantities=plausible.filter(c=>c.score>=bestScore-0.18)
+          .map(c=>({...c,q:quantityEstimate(raw,c)}))
+          .filter(c=>c.q.status==="estimated")
+          .sort((a,b)=>a.q.subtotalMinor-b.q.subtotalMinor||a.q.excess-b.q.excess);
+      const ordered=[...verifiedQuantities,...plausible,...ranked.filter(c=>matchesFoodFamily(name,c.name))];
+      ranked=ordered.filter((c,i)=>ordered.findIndex(x=>x.itemId===c.itemId)===i).slice(0,5);
+    }
+    return {raw,hits,ranked};
   });
   for (const { raw, hits, ranked } of resolved) {
     const best = ranked[0];
@@ -110,11 +132,11 @@ export async function planAtVenue(venue_slug, ingredients) {
           ? "only part of the ingredient matched by name — confirm it's the right product"
           : null;
       lineItems.push({
-        ingredient: raw, name: best.name, itemId: best.itemId, price: best.price,
+        ingredient: raw, name: best.name, itemId: best.itemId, price: best.price, ...priceFields(best), quantityEstimate: quantityEstimate(raw,best),
         confidence: check ? "low" : "high",
         ...(check ? { check } : {}),
         ...(best.isWeighted ? { isWeighted: true, sellByWeight: best.sellByWeight } : {}),
-        alternatives: ranked.slice(1).map((c) => ({ name: c.name, itemId: c.itemId, price: c.price }))
+        alternatives: ranked.slice(1).map((c) => ({ name: c.name, itemId: c.itemId, price: c.price, ...priceFields(c), quantityEstimate: quantityEstimate(raw,c) }))
       });
     } else if (hits.length) {
       unmatched.push({ ingredient: raw, candidates: hits.slice(0, 3).map((c) => ({ name: c.name, itemId: c.itemId, price: c.price })) });
@@ -139,9 +161,11 @@ export async function planAtVenue(venue_slug, ingredients) {
     ? offScriptCount(ingredients, catalogLanguage)
     : 0;
   return {
-    venue: { venueId: venue.venueId, slug: venue_slug, name: venue.name, currency: venue.currency, catalogLanguage },
+    venue: { venueId: venue.venueId, slug: venue_slug, name: venue.name, currency: venue.currency, catalogLanguage, minimumOrderMinor:venue.minimumOrder??null },
     coverageCount: lineItems.length,
     cost: lineItems.reduce((s, li) => s + (li.price || 0), 0),
+    knownQuantityCount: lineItems.filter(li=>li.quantityEstimate?.status==="estimated").length,
+    quantitySubtotal: lineItems.filter(li=>li.quantityEstimate?.status==="estimated").reduce((s,li)=>s+li.quantityEstimate.subtotalMinor,0),
     searchErrors,
     ...(rateLimited ? { rateLimited: true } : {}),
     ...(offLanguage
@@ -178,9 +202,13 @@ export function planResponse(plan, total) {
       : {}),
     ...(lowCoverage ? { lowCoverage: true, coverageNote: "Coverage is LOW — tell the user what's missing and agree on a store or substitutions BEFORE writing any basket." } : {}),
     lineItems: plan.lineItems,
+    quantityChecks: { estimatedLines:plan.knownQuantityCount??0, totalLines:total, knownSubtotalMinor:plan.quantitySubtotal??0,
+      complete:plan.knownQuantityCount===total&&plan.coverageCount===total,
+      note:"Subtotal is only for verified quantity estimates. Do not rank incomplete totals or assume delivery fees, minimum order fees or exact product matches." },
     missing: plan.missing,
     ...(plan.unmatched.length ? { unmatched: plan.unmatched, unmatchedNote: "The store returned these candidates but token scoring couldn't confirm them — judge each by meaning and add the good ones to the basket yourself (never a flavored/imitation substitute)." } : {}),
-    basket: plan.basket,
+    basket: process.env.WOLT_SHOPPING_ONLY==="1" ? null : plan.basket,
+    ...(process.env.WOLT_SHOPPING_ONLY==="1" ? {basketNote:"For your security this is a candidate plan, not a ready cart. Review quantities, match, fees and minimum before passing explicit lines to add_to_cart."} : {}),
     ...(!plan.basket && plan.lineItems.length
       ? { basketNote: "No currency on record for this venue — call add_to_cart with an explicit currency taken from search_products results." }
       : {}),

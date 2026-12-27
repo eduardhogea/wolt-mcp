@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {fromHtml,fromVideoText} from "./extract.mjs";
+import {publicIPv4,publicUrl} from "./public-fetch.mjs";
+const json={"@context":"https://schema.org","@type":"Recipe",name:"Tomato soup",recipeIngredient:["500 g tomatoes","200 ml stock"],recipeYield:"2 servings",recipeInstructions:["Simmer."],image:"https://example.com/image.jpg",author:{"@type":"Person",name:"Example"}};
+const r=await fromHtml(`<html><script type="application/ld+json">${JSON.stringify(json)}</script></html>`,"https://www.example.com/recipe");
+assert.deepEqual(r.ingredients,["500 g tomatoes","200 ml stock"]);
+assert.equal(r.yield,"2 servings");
+assert(fromVideoText({url:"https://www.youtube.com/watch?v=dummy",description:"200 g paste\nBake 20 minutes"}).ingredientCandidates.includes("200 g paste"));
+assert.throws(()=>publicUrl("https://127.0.0.1/test"));
+assert.throws(()=>publicUrl("https://secret:token@example.com"));
+assert(!publicIPv4("192.168.1.1")&&!publicIPv4("169.254.169.254")&&!publicIPv4("10.0.0.1")&&!publicIPv4("100.64.0.1"));
+assert(publicIPv4("8.8.8.8"));
+console.log("recipe-tools: structured ingredients, video text and private-destination rejection passed");
