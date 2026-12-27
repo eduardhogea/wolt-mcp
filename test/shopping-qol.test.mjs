@@ -19,5 +19,7 @@ assert(!matchesFoodFamily("ouă","Ferma Nova Oua Prepelita 21Buc"));
 assert(!matchesFoodFamily("oua","Baneasa Fidea 8 Oua"));
 assert.equal(quantityEstimate("2 buc oua",{name:"Oua Gaina 10 Buc",price:1479}).count,1);
 assert(!matchesFoodFamily("faina","Faina din migdale"));
+assert(!matchesFoodFamily("piept pui","Aldis Sunca Piept Pui 500 Gr"));
+assert(matchesFoodFamily("piept pui","Piept de pui dezosat fara piele"));
 assert(matchesFoodFamily("lapte","Olympus lapte integral 1 L"));
 console.log("shopping-qol: quantity, price, true discounts and grocery filters passed");
