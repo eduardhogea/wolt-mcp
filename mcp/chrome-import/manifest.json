@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Wolt Keychain Connect",
-  "version": "2.1",
+  "version": "2.2",
   "description": "Owner-authorized access sync from read-only Wolt requests. No cookies, bodies, payment traffic or other sites.",
   "permissions": [
     "nativeMessaging",
